@@ -418,6 +418,10 @@ const PS_COLORS = ['#2563eb','#dc2626','#16a34a','#d97706','#7c3aed','#db2777','
 
 const CECILIA_EMAIL = 'cecilia.raden@bannerflow.com';
 const JUSTINE_EMAIL = 'justine.zuidberg@bannerflow.com';
+const SAMRACHNA_EMAIL = 'samrachna.adhikari@bannerflow.com';
+// Meetings whose title contains one of these keywords are counted as customer meetings
+// even if no external attendees are on the invite (e.g. Qatar calls booked without adding contacts)
+const CUSTOMER_KEYWORDS = ['qatar airways', 'qatar', 'bannerflow - weekly planning meeting'];
 const NOW = new Date();
 const CURRENT_YEAR = NOW.getFullYear();
 let activeQ = Math.floor(NOW.getMonth() / 3) + 1;
@@ -479,7 +483,8 @@ async function fetchCalendarEvents(calendarId, timeMin, timeMax) {
       if (!e._psOwners) e._psOwners = new Set();
       const attendee = (e.attendees || []).find(a => a.email && a.email.toLowerCase() === calendarId.toLowerCase());
       const isOrg = e.organizer && e.organizer.email && e.organizer.email.toLowerCase() === calendarId.toLowerCase();
-      if (!attendee || attendee.responseStatus === 'accepted' || isOrg) e._psOwners.add(calendarId);
+      const declined = attendee && attendee.responseStatus === 'declined' && !isOrg;
+      if (!declined) e._psOwners.add(calendarId);
     });
     all = all.concat(events);
     pageToken = data.nextPageToken || null;
@@ -539,6 +544,7 @@ async function loadData() {
   const calendars = [...PS_MEMBERS].filter(m => {
     if (activeQ <= 2 && m === CECILIA) return false;
     if (m === JUSTINE_EMAIL) return false; // calendar no longer accessible; historical data via other calendars
+    if (activeQ >= 4 && m === SAMRACHNA_EMAIL) return false; // left team Q4 2026; show Q1–Q3 history only
     return true;
   });
 
@@ -560,11 +566,18 @@ async function loadData() {
   // attributing them to the wrong PS members.
 
   const customerMeetings = [...byId.values()].filter(e => {
+    const summaryLower = (e.summary || '').toLowerCase();
+    const isKeywordMatch = CUSTOMER_KEYWORDS.some(kw => summaryLower.includes(kw));
+
+    // Keyword-matched meetings skip external-attendee & 2+ real-attendee checks
+    if (isKeywordMatch) {
+      return e._psOwners && e._psOwners.size > 0;
+    }
+
     const attendees = e.attendees || [];
     const real = attendees.filter(a => !isResource(a) && !IGNORED_ATTENDEES.has((a.email||'').toLowerCase()));
     if (real.length <= 1) return false;
-    const isWeeklyPlanning = (e.summary || '').toLowerCase().includes('bannerflow - weekly planning meeting');
-    if (!isWeeklyPlanning && !real.some(a => isExternal(a.email))) return false;
+    if (!real.some(a => isExternal(a.email))) return false;
     return attendees.some(a => a.email && PS_MEMBERS.has(a.email.toLowerCase()) && a.responseStatus === 'accepted');
   }).sort((a,b) => new Date(a.start?.dateTime||a.start?.date) - new Date(b.start?.dateTime||b.start?.date));
 
